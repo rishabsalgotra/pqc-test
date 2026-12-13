@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PQC JSON Lab</title>
+    <style>
+        :root {
+            color-scheme: light;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            color: #172033;
+            background: #f3f6fb;
+        }
+
+        body {
+            max-width: 1040px;
+            margin: 0 auto;
+            padding: 32px 20px 56px;
+        }
+
+        h1, h2 {
+            margin-top: 0;
+        }
+
+        header {
+            margin-bottom: 24px;
+        }
+
+        .local-note, .hint {
+            color: #53627a;
+        }
+
+        .card {
+            background: #fff;
+            border: 1px solid #dce3ee;
+            border-radius: 12px;
+            padding: 22px;
+            margin: 18px 0;
+            box-shadow: 0 3px 12px #1e35500a;
+        }
+
+        button, select {
+            font: inherit;
+        }
+
+        button {
+            border: 0;
+            border-radius: 7px;
+            padding: 10px 15px;
+            color: #fff;
+            background: #2459c4;
+            cursor: pointer;
+        }
+
+        button.secondary {
+            color: #20304c;
+            background: #e8eef8;
+        }
+
+        button:disabled {
+            opacity: .55;
+            cursor: not-allowed;
+        }
+
+        .key-list {
+            display: grid;
+            gap: 8px;
+            margin: 16px 0;
+        }
+
+        .key-entry {
+            padding: 10px 12px;
+            border: 1px solid #e3e9f2;
+            border-radius: 7px;
+            overflow-wrap: anywhere;
+        }
+
+        .key-entry code {
+            font-size: .9rem;
+        }
+
+        .key-entry small {
+            display: block;
+            margin-top: 4px;
+            color: #64728a;
+        }
+
+        .download-link {
+            display: inline-block;
+            margin-top: 8px;
+            color: #2459c4;
+            font-weight: 650;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+        }
+
+        label {
+            display: block;
+            font-weight: 650;
+            margin: 12px 0 6px;
+        }
+
+        select, textarea {
+            box-sizing: border-box;
+            width: 100%;
+            border: 1px solid #cbd5e3;
+            border-radius: 7px;
+            padding: 10px;
+            background: #fff;
+            color: inherit;
+        }
+
+        textarea {
+            min-height: 190px;
+            resize: vertical;
+            font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+            line-height: 1.5;
+        }
+
+        #envelope {
+            min-height: 220px;
+        }
+
+        #decrypted {
+            min-height: 130px;
+        }
+
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 14px 0;
+        }
+
+        #status {
+            min-height: 24px;
+            margin: 10px 0 0;
+            font-weight: 600;
+        }
+
+        #status.error {
+            color: #a32121;
+        }
+
+        #status.success {
+            color: #17653a;
+        }
+
+        @media (max-width: 700px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+<header>
+    <h1>Post-Quantum JSON Lab</h1>
+    <p class="local-note">ML-KEM-768 key management and REST JSON encryption/decryption demo.</p>
+    <p class="hint">Local testing only. The admin endpoints have no login; the server binds to localhost by default.</p>
+</header>
+
+<main>
+    <section class="card" aria-labelledby="keys-heading">
+        <h2 id="keys-heading">Key pair admin</h2>
+        <p class="hint">Create key pairs for testing. Downloading a pair gives you a ZIP containing its public and private key; keep the private key secure.</p>
+        <button id="create-key" type="button">Create key pair</button>
+        <div id="key-list" class="key-list" aria-live="polite"></div>
+    </section>
+
+    <section class="card" aria-labelledby="test-heading">
+        <h2 id="test-heading">Encrypt and decrypt sample JSON</h2>
+        <div class="grid">
+            <div>
+                <label for="encrypt-key">Key pair used for encryption</label>
+                <select id="encrypt-key"></select>
+            </div>
+            <div>
+                <label for="decrypt-key">Key pair used for decryption</label>
+                <select id="decrypt-key"></select>
+            </div>
+        </div>
+        <p class="hint">Choose a different decryption key pair to test that authentication rejects a key mismatch.</p>
+
+        <label for="payload">Sample REST JSON payload</label>
+        <textarea id="payload" spellcheck="false">{
+  "method": "POST",
+  "path": "/api/orders",
+  "body": {
+    "customerId": "cust-1042",
+    "item": "wireless-headphones",
+    "quantity": 1
+  }
+}</textarea>
+        <div class="actions">
+            <button id="encrypt" type="button">Encrypt JSON</button>
+            <button id="decrypt" class="secondary" type="button">Decrypt with selected key</button>
+        </div>
+
+        <label for="envelope">Encrypted envelope</label>
+        <textarea id="envelope" spellcheck="false" aria-label="Encrypted envelope JSON"></textarea>
+
+        <label for="decrypted">Decrypted JSON or error</label>
+        <textarea id="decrypted" readonly aria-label="Decrypted JSON or error"></textarea>
+        <p id="status" role="status" aria-live="polite"></p>
+    </section>
+</main>
+
+<script>
+    const keyList = document.querySelector("#key-list");
+    const encryptKey = document.querySelector("#encrypt-key");
+    const decryptKey = document.querySelector("#decrypt-key");
+    const status = document.querySelector("#status");
+    const envelopeText = document.querySelector("#envelope");
+    const decryptedText = document.querySelector("#decrypted");
+
+    function showStatus(message, isError = false) {
+        status.textContent = message;
+        status.className = isError ? "error" : "success";
+    }
+
+    async function api(url, options = {}) {
+        const response = await fetch(url, {
+            ...options,
+            headers: { "Content-Type": "application/json", ...options.headers }
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || `Request failed (${response.status})`);
+        }
+        return data;
+    }
+
+    function setKeyOptions(select, keyPairs, selectedId) {
+        select.replaceChildren();
+        for (const pair of keyPairs) {
+            const option = document.createElement("option");
+            option.value = pair.id;
+            option.textContent = `${pair.id} — ${pair.algorithm}`;
+            select.append(option);
+        }
+        if (selectedId && keyPairs.some(pair => pair.id === selectedId)) {
+            select.value = selectedId;
+        }
+        select.disabled = keyPairs.length === 0;
+    }
+
+    async function refreshKeys(preferredId) {
+        const keyPairs = await api("/api/key-pairs");
+        keyList.replaceChildren();
+        if (keyPairs.length === 0) {
+            const empty = document.createElement("p");
+            empty.className = "hint";
+            empty.textContent = "No key pairs yet. Create one to start testing.";
+            keyList.append(empty);
+        }
+        for (const pair of keyPairs) {
+            const entry = document.createElement("div");
+            entry.className = "key-entry";
+            const id = document.createElement("code");
+            id.textContent = pair.id;
+            const details = document.createElement("small");
+            details.textContent = `${pair.algorithm} · created ${new Date(pair.createdAt).toLocaleString()}`;
+            const download = document.createElement("a");
+            download.className = "download-link";
+            download.href = `/api/key-pairs/${encodeURIComponent(pair.id)}/download`;
+            download.textContent = "Download public + private keys (.zip)";
+            entry.append(id, details, download);
+            keyList.append(entry);
+        }
+        const previousEncrypt = preferredId || encryptKey.value;
+        const previousDecrypt = preferredId || decryptKey.value || previousEncrypt;
+        setKeyOptions(encryptKey, keyPairs, previousEncrypt);
+        setKeyOptions(decryptKey, keyPairs, previousDecrypt);
+        document.querySelector("#encrypt").disabled = keyPairs.length === 0;
+        document.querySelector("#decrypt").disabled = keyPairs.length === 0;
+    }
+
+    document.querySelector("#create-key").addEventListener("click", async () => {
+        try {
+            const pair = await api("/api/key-pairs", { method: "POST" });
+            await refreshKeys(pair.id);
+            showStatus(`Created key pair ${pair.id}.`);
+        } catch (error) {
+            showStatus(error.message, true);
+        }
+    });
+
+    document.querySelector("#encrypt").addEventListener("click", async () => {
+        try {
+            const envelope = await api("/api/encrypt", {
+                method: "POST",
+                body: JSON.stringify({
+                    keyPairId: encryptKey.value,
+                    jsonPayload: document.querySelector("#payload").value
+                })
+            });
+            envelopeText.value = JSON.stringify(envelope, null, 2);
+            decryptedText.value = "";
+            showStatus("Encrypted. Select the matching decryption key, or a different one to test failure.");
+        } catch (error) {
+            showStatus(error.message, true);
+        }
+    });
+
+    document.querySelector("#decrypt").addEventListener("click", async () => {
+        try {
+            const envelope = JSON.parse(envelopeText.value);
+            const result = await api("/api/decrypt", {
+                method: "POST",
+                body: JSON.stringify({
+                    keyPairId: decryptKey.value,
+                    envelope
+                })
+            });
+            decryptedText.value = result.jsonPayload;
+            showStatus("Decryption and authentication succeeded.");
+        } catch (error) {
+            decryptedText.value = error.message;
+            showStatus(error.message, true);
+        }
+    });
+
+    refreshKeys().catch(error => showStatus(error.message, true));
+</script>
+</body>
+</html>
